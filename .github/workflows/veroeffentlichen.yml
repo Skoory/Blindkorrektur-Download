@@ -1,0 +1,80 @@
+# Baut, prüft und unterschreibt eine Version und stellt sie bereit. Liegt im öffentlichen Repo, weil Actions dort nichts
+# kosten. Vorlage: Ordner veroeffentlichen/ im privaten Repo Blindkorrektur.
+# Die Protokolle sind öffentlich. Nie auf pull_request starten: Dann liefe fremder Code neben den Secrets.
+name: Veröffentlichen
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: "Nur zur Probe: Branch von Blindkorrektur. Baut und prüft alles, veröffentlicht nichts."
+permissions:
+  contents: write
+concurrency:
+  group: veroeffentlichen
+jobs:
+  bauen:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      UV_VERSION: "0.13.10"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Skoory/Blindkorrektur
+          ref: ${{ inputs.probe || 'main' }}
+          ssh-key: ${{ secrets.QUELLE_LESEN }}
+          persist-credentials: false
+      - name: Version bestimmen
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROBE: ${{ inputs.probe }}
+        run: |
+          v=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/blindkorrektur/__init__.py)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "Marke $GITHUB_REF_NAME passt nicht zu Version $v"; exit 1
+          fi
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          if [ -z "$PROBE" ] && gh release view "v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Version $v ist schon veröffentlicht."
+          else
+            echo "neu=ja" >> "$GITHUB_OUTPUT"
+          fi
+      - name: uv holen
+        if: steps.version.outputs.neu
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build/werkzeuge/uv && cd build/werkzeuge/uv
+          gh release download "$UV_VERSION" --repo astral-sh/uv --pattern 'uv-x86_64-pc-windows-msvc.zip*'
+          sha256sum -c uv-x86_64-pc-windows-msvc.zip.sha256
+          unzip -q uv-x86_64-pc-windows-msvc.zip uv.exe
+      - name: Tests
+        if: steps.version.outputs.neu
+        run: |
+          build/werkzeuge/uv/uv.exe sync --frozen --extra dev --python 3.13 --no-progress
+          .venv/Scripts/python.exe -m pytest -q
+      - name: Update-Paket bauen und unterschreiben
+        if: steps.version.outputs.neu
+        env:
+          BLINDKORREKTUR_SCHLUESSEL: ${{ secrets.UPDATE_SCHLUESSEL }}
+        run: .venv/Scripts/python.exe setup/paket_bauen.py dist
+      - name: Setup-Datei bauen
+        if: steps.version.outputs.neu
+        run: |
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -f "$iscc" ] || choco install innosetup -y --no-progress
+          MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp setup/blindkorrektur.iss
+      - name: Bereitstellen
+        if: steps.version.outputs.neu && !inputs.probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.version.outputs.v }}
+        run: |
+          gh release create "v$V" --repo "$GITHUB_REPOSITORY" --title "Blindkorrektur $V" --notes-file dist/neu.md \
+            "dist/Blindkorrektur-$V.zip" "dist/Blindkorrektur-Setup-$V.exe" dist/version.json
