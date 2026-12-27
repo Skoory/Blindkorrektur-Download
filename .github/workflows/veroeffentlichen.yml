@@ -59,6 +59,9 @@ jobs:
         run: |
           build/werkzeuge/uv/uv.exe sync --frozen --extra dev --python 3.13 --no-progress
           .venv/Scripts/python.exe -m pytest -q
+      - name: Update ausprobieren
+        if: steps.version.outputs.neu
+        run: .venv/Scripts/python.exe tests/update_probe.py "$RUNNER_TEMP/probe" build/werkzeuge/uv/uv.exe
       - name: Update-Paket bauen und unterschreiben
         if: steps.version.outputs.neu
         env:
@@ -70,6 +73,14 @@ jobs:
           iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
           [ -f "$iscc" ] || choco install innosetup -y --no-progress
           MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp setup/blindkorrektur.iss
+      - name: Setup-Datei ausprobieren
+        if: steps.version.outputs.neu
+        env:
+          V: ${{ steps.version.outputs.v }}
+        run: |
+          MSYS2_ARG_CONV_EXCL='*' "dist/Blindkorrektur-Setup-$V.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /PRIVAT=ja
+          cd "$LOCALAPPDATA/Programs/Blindkorrektur"
+          .venv/Scripts/python.exe -c "import blindkorrektur, blindkorrektur.ui.app; assert blindkorrektur.__version__ == '$V'"
       - name: Bereitstellen
         if: steps.version.outputs.neu && !inputs.probe
         env:
