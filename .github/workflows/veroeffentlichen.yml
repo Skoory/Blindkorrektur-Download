@@ -58,7 +58,7 @@ jobs:
         if: steps.version.outputs.neu
         run: |
           build/werkzeuge/uv/uv.exe sync --frozen --extra dev --python 3.13 --no-progress
-          echo "Tests in diesem Probelauf ausgelassen"
+          .venv/Scripts/python.exe -m pytest -q
       - name: Python und Pakete für das Setup zusammenstellen
         if: steps.version.outputs.neu
         run: .venv/Scripts/python.exe setup/laufzeit_bauen.py build/werkzeuge/uv/uv.exe build/laufzeit
