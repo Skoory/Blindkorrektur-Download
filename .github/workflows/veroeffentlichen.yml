@@ -59,9 +59,19 @@ jobs:
         run: |
           build/werkzeuge/uv/uv.exe sync --frozen --extra dev --python 3.13 --no-progress
           .venv/Scripts/python.exe -m pytest -q
+      - name: Python und Pakete für das Setup zusammenstellen
+        if: steps.version.outputs.neu
+        run: .venv/Scripts/python.exe setup/laufzeit_bauen.py build/werkzeuge/uv/uv.exe build/laufzeit
+      - name: Bisherige Version holen
+        if: steps.version.outputs.neu
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern 'Blindkorrektur-*' --dir build/bisher
       - name: Update ausprobieren
         if: steps.version.outputs.neu
-        run: .venv/Scripts/python.exe tests/update_probe.py "$RUNNER_TEMP/probe" build/werkzeuge/uv/uv.exe
+        run: |
+          .venv/Scripts/python.exe tests/update_probe.py "$RUNNER_TEMP/probe" --uv build/werkzeuge/uv/uv.exe \
+            --laufzeit build/laufzeit --bisher "$(ls build/bisher/*.zip)"
       - name: Update-Paket bauen und unterschreiben
         if: steps.version.outputs.neu
         env:
@@ -73,14 +83,13 @@ jobs:
           iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
           [ -f "$iscc" ] || choco install innosetup -y --no-progress
           MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp setup/blindkorrektur.iss
-      - name: Setup-Datei ausprobieren
+      - name: Setup-Datei ohne Netz ausprobieren
         if: steps.version.outputs.neu
         env:
           V: ${{ steps.version.outputs.v }}
         run: |
-          MSYS2_ARG_CONV_EXCL='*' "dist/Blindkorrektur-Setup-$V.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /PRIVAT=ja
-          cd "$LOCALAPPDATA/Programs/Blindkorrektur"
-          .venv/Scripts/python.exe -c "import blindkorrektur, blindkorrektur.ui.app; assert blindkorrektur.__version__ == '$V'"
+          .venv/Scripts/python.exe tests/setup_probe.py "dist/Blindkorrektur-Setup-$V.exe" \
+            "$(ls build/bisher/Blindkorrektur-Setup-*.exe)"
       - name: Bereitstellen
         if: steps.version.outputs.neu && !inputs.probe
         env:
